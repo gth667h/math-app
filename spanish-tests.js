@@ -21,14 +21,15 @@
     assert(!SpanishCore.isDue(testState.reviews.right,testState,feb28-1),'Right is excluded before monthly due date');
     assert(SpanishCore.isDue(testState.reviews.right,testState,feb28),'Right is eligible on monthly due date');
     const seed=await (await fetch('spanish-data.json')).json();
-    assert(seed.tabs.find(t=>t.key==='conjugations').rows.length===56,'Eight verbs have all seven tense sets');
+    assert(seed.extraVerbs.length===13,'Thirteen additional verbs are bundled');
     assert(seed.tabs.find(t=>t.key==='conjugations').rows.every(r=>r.slice(3,8).length===5&&r.slice(3,8).every(Boolean)),'Every tense has five subject slots');
     const originalFetch=window.fetch.bind(window);
     window.fetch=async (url,options)=>{
       if(String(url).includes('mymemory'))return {ok:true,json:async()=>({responseStatus:200,responseData:{translatedText:'Hoy caminé al parque.'}})};
       if(String(url).includes('docs.google.com')) {
         const id=Number(new URL(url).searchParams.get('gid')),tab=seed.tabs.find(t=>t.id===id);
-        const csv=[tab.headers,...tab.rows].map(r=>r.map(v=>'"'+v.replace(/"/g,'""')+'"').join(',')).join('\r\n');
+        const rows = tab.key === 'conjugations' ? tab.rows.slice(0,7) : tab.rows;
+        const csv=[tab.headers,...rows].map(r=>r.map(v=>'"'+v.replace(/"/g,'""')+'"').join(',')).join('\r\n');
         return {ok:true,text:async()=>csv};
       }
       return originalFetch(url,options);
@@ -46,18 +47,34 @@
     click('mode','reverse');click('select','reverse');click('reveal');
     assert(document.getElementById('spAnswer').textContent.includes('how was your weekend?'),'Spanish to English uses the shared sentence list');
     click('cardBack');click('home');click('mode','verbs');
+    const pick = (id,value) => {const select=document.getElementById(id);select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));};
+    const verbList = [...document.getElementById('spVerb0').options].slice(1).map(o=>o.value);
+    assert(verbList.slice(0,18).join(' ')==='ser estar tener hacer ir querer poder decir saber ver dar venir salir poner llegar hablar aprender enseñar','Requested verbs appear first, even with an incomplete workbook');
+    assert(verbList.length===21,'Previous verbs remain available without duplicates');
+    pick('spVerb0','hacer');
     for(const tense of ['present','preterit','imperfect','future','imperative','perfect','progressive']) {
       click('tense',tense);
-      const verbNames=[...document.querySelectorAll('#spanishArea .question')][0].textContent.split('\n').filter(line=>/^\d+\./.test(line));
-      assert(verbNames.length===3&&new Set(verbNames).size===3,tense+' prompts three distinct verbs');
+      assert(document.querySelector('#spanishArea .question').textContent.includes('hacer'),tense+' prompts the selected verb');
       click('reveal');
-      assert(document.querySelectorAll('.sp-verb-block').length===3,tense+' reveals three verb tables');
-      assert(document.querySelectorAll('.sp-table tbody tr').length===15,tense+' shows fifteen subject rows');
+      assert(document.querySelectorAll('.sp-table tbody tr').length===5,tense+' shows five subject rows');
+      click('cardBack');
+      assert(document.getElementById('spVerb0').value==='hacer',tense+' retains the verb when going back');
+    }
+    click('verbMode','multiple');
+    pick('spVerb0','hablar');pick('spTense','imperfect');
+    const group = ['hablar','tener','enseñar'];
+    for(let count=1;count<=3;count++) {
+      if(count>1) pick('spVerb'+(count-1),group[count-1]);
+      assert([...document.getElementById('spVerb2').options].find(o=>o.value==='hablar').disabled,'Duplicate verb is disabled');
+      click('tense','');click('reveal');
+      assert([...document.querySelectorAll('.sp-verb-block h4 span')].map(x=>x.textContent).join(' ')===group.slice(0,count).join(' '),'Reveals exactly the '+count+' selected verbs');
+      assert(document.querySelectorAll('.sp-table tbody tr').length===count*5,'Five subjects per verb');
+      assert(document.getElementById('spAnswer').textContent.includes('hablábamos'),'Regular imperfect plural is correct');
       const attemptsBefore=JSON.parse(localStorage.getItem('math-app.spanish.v1')).attempts;
       click('right');
-      assert(JSON.parse(localStorage.getItem('math-app.spanish.v1')).attempts===attemptsBefore+1,tense+' set counts as one attempt');
+      assert(JSON.parse(localStorage.getItem('math-app.spanish.v1')).attempts===attemptsBefore+1,'Set counts as one attempt');
       click('cardBack');
-      assert(document.querySelectorAll('[data-action="tense"]').length===7,'Back returns to tense choices for '+tense);
+      assert(document.getElementById('spTense').value==='imperfect' && document.getElementById('spVerb'+(count-1)).value===group[count-1],'Back retains tense and picks');
     }
     click('home');click('mode','sentences');document.getElementById('spNew').value='Today I walked to the park.';click('translateNew','sentences');await tick();
     assert(document.getElementById('spAnswer').textContent.includes('Hoy caminé al parque.'),'New sentence is translated and revealed');

@@ -25,9 +25,11 @@ const SpanishCore = (() => {
 
 const SpanishApp = (() => {
   const storageKey = 'math-app.spanish.v1';
-  const labels = {sentences:'Say a sentence about my day', reverse:'Spanish → English sentences', verbs:'Conjugate a verb', nouns:'One noun', adjectives:'One adjective', pronouns:'One pronoun', conjunctions:'One conjunction', adverbs:'One adverb'};
+  const labels = {sentences:'Say a sentence about my day', reverse:'Spanish → English sentences', verbs:'Verb conjugation', nouns:'One noun', adjectives:'One adjective', pronouns:'One pronoun', conjunctions:'One conjunction', adverbs:'One adverb'};
   const tenses = {present:'Present · I do', preterit:'Preterit · I did', imperfect:'Imperfect · I used to', future:'Future · I will', imperative:'Imperative · do this', perfect:'Perfect · I have done', progressive:'Progressive · I am doing'};
   const subjects = ['yo', 'tú', 'él / ella / usted', 'nosotros / nosotras', 'ellos / ellas / ustedes'];
+  const preferredVerbs = 'ser estar tener hacer ir querer poder decir saber ver dar venir salir poner llegar hablar aprender enseñar'.split(' ');
+  let verbPractice = {mode:'single', verbs:[], tense:'present'}, verbCards = [];
   let state = {version:1, attempts:0, additions:[], reviews:{}}, seed, root, current, view, warning = '', loadMessage = '', requestId = 0;
   const $ = id => document.getElementById(id);
   const esc = text => String(text ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -49,22 +51,33 @@ const SpanishApp = (() => {
     }
     return all;
   }
-  function cards() {
-    const list = ['sentences','nouns','adjectives','pronouns','conjunctions','adverbs'].flatMap(items);
-    const rows = seed.tabs.find(t => t.key === 'conjugations').rows;
-    return list.concat(rows.filter(r => r.length >= 8 && tenses[r[2]]).map(r => ({kind:'verbs',english:r[0],spanish:r[1],tense:r[2],forms:r.slice(3,8),notes:r[8] || ''})));
+  function loadVerbCards(bundledRows) {
+    const byVerbTense = new Map();
+    const add = (english, spanish, tense, forms, notes = '') => {
+      byVerbTense.set(JSON.stringify([SpanishCore.normalize(spanish), tense]), {kind:'verbs',english,spanish,tense,forms,notes});
+    };
+    for (const verb of seed.extraVerbs || []) {
+      const imperfectWe = verb.imperfect.endsWith('ía') ? verb.imperfect.slice(0,-2)+'íamos' : verb.imperfect.slice(0,-3)+'ábamos';
+      const forms = {
+        present:verb.present, preterit:verb.preterit,
+        imperfect:[verb.imperfect, verb.imperfect+'s', verb.imperfect, imperfectWe, verb.imperfect+'n'],
+        future:['é','ás','á','emos','án'].map(end=>(verb.future || verb.spanish)+end),
+        imperative:['—', ...verb.imperative],
+        perfect:['he','has','ha','hemos','han'].map(aux=>aux+' '+verb.participle),
+        progressive:['estoy','estás','está','estamos','están'].map(aux=>aux+' '+verb.gerund)
+      };
+      for (const [tense, values] of Object.entries(forms)) add(verb.english, verb.spanish, tense, values);
+    }
+    // The workbook can override bundled forms without hiding verbs missing from the sheet.
+    for (const r of [...bundledRows, ...seed.tabs.find(t => t.key === 'conjugations').rows]) {
+      if (Object.hasOwn(tenses,r[2]) && r.slice(3,8).length === 5 && r.slice(3,8).every(Boolean)) add(r[0],r[1].trim(),r[2],r.slice(3,8),r[8]);
+    }
+    return [...byVerbTense.values()];
   }
+  const cards = () => ['sentences','nouns','adjectives','pronouns','conjunctions','adverbs'].flatMap(items).concat(verbCards);
   const idOf = card => SpanishCore.key(card.kind, card.english, card.tense);
   const dueCards = () => cards().filter(c => SpanishCore.isDue(state.reviews[idOf(c)], state));
   const choose = list => list[Math.floor(Math.random() * list.length)];
-  function sample(list, count) {
-    const pool = [...list];
-    for (let i = pool.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [pool[i], pool[j]] = [pool[j], pool[i]];
-    }
-    return pool.slice(0, count);
-  }
   function render(body) {
     root.innerHTML = `<h2>Spanish</h2>${warning ? `<p role="alert">${esc(warning)}</p>` : ''}<div id="spStatus" role="status" aria-live="polite"></div>${body}`;
   }
@@ -79,14 +92,18 @@ const SpanishApp = (() => {
       document.querySelector('.container').appendChild(root);
       const style = document.createElement('style'); style.textContent = '#spanishArea input,#spanishArea select,#spanishArea textarea{box-sizing:border-box;width:100%;padding:12px;font:inherit;margin:8px 0;border:1px solid #aaa;border-radius:8px}#spanishArea .sp-small{font-size:14px;color:#555;line-height:1.5}.sp-label{display:block;margin-top:16px}.sp-answer{font-size:24px;white-space:pre-line;overflow-wrap:anywhere;margin:20px 0}.sp-grades{display:flex;gap:12px}.sp-right{background:#d8f0dc}.sp-wrong{background:#fde0de}.sp-verb-block{margin:22px 0}.sp-verb-block h4{margin-bottom:6px}.sp-table{width:100%;border-collapse:collapse}.sp-table td,.sp-table th{padding:10px 5px;border-bottom:1px solid #ddd;text-align:left;overflow-wrap:anywhere}#spStatus{white-space:pre-line;line-height:1.5}#spanishArea button:disabled{opacity:.5;cursor:default}'; document.head.appendChild(style);
       root.addEventListener('click', event => {const target = event.target.closest('button[data-action]'); if (target && !target.disabled) act(target.dataset.action, target.dataset.value).catch(error => {if ($('spStatus')) $('spStatus').textContent = error.message;});});
-      root.addEventListener('change', event => {if(event.target.id === 'spImport') restore(event.target.files[0]);});
+      root.addEventListener('change', event => {
+        if(event.target.id === 'spImport') restore(event.target.files[0]);
+        if(event.target.matches('[data-verb-slot], #spTense')) updateVerbPractice();
+      });
     }
     document.getElementById('menu').classList.add('hidden'); root.classList.remove('hidden');
     if (!seed) {
       render('<p>Loading Spanish lists…</p>');
-      try {const response = await fetch('spanish-data.json'); if (!response.ok) throw new Error(); seed = await response.json();}
+      try {const response = await fetch('spanish-data.json?v=verb-picker'); if (!response.ok) throw new Error(); seed = await response.json();}
       catch {render(`<p>Spanish data could not load. Check your connection and try again.</p>${button('retry','Try again')}${button('exit','Back to Math menu')}`); return;}
       // Match the existing app's published-workbook approach; packaged data remains available offline.
+      const bundledRows = seed.tabs.find(t=>t.key === 'conjugations').rows;
       const results = await Promise.allSettled(seed.tabs.map(async tab => {
         const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), 7000);
         try {
@@ -97,6 +114,7 @@ const SpanishApp = (() => {
           tab.rows = rows.slice(1).filter(row => row[0]?.trim() && row[1]?.trim());
         } finally {clearTimeout(timeout);}
       }));
+      verbCards = loadVerbCards(bundledRows);
       loadMessage = results.every(r => r.status === 'fulfilled') ? 'Lists loaded from Google Sheets.' : 'Some workbook tabs are unavailable; using their bundled starter lists.';
     }
     home();
@@ -114,15 +132,34 @@ const SpanishApp = (() => {
   }
   function verbMenu() {
     requestId++; view = 'verbs'; current = null;
-    render(`<h3>${esc(labels.verbs)}</h3><p>Choose one tense. You will conjugate three random verbs for all five subjects.</p>${Object.entries(tenses).map(([key,label])=>button('tense',label,key)).join('')}${button('home','Back to Spanish menu')}`);
+    const options = [...new Set(verbCards.map(card=>card.spanish))];
+    const verbs = [...preferredVerbs.filter(verb=>options.includes(verb)), ...options.filter(verb=>!preferredVerbs.includes(verb)).sort()];
+    const multiple = verbPractice.mode === 'multiple';
+    const picker = i => `<label for="spVerb${i}">${multiple ? 'Verb '+(i+1)+(i ? ' (optional)' : '') : 'Verb'}</label><select id="spVerb${i}" data-verb-slot><option value="">${i ? 'None' : 'Choose a verb'}</option>${verbs.map(verb=>`<option value="${esc(verb)}" ${verbPractice.verbs[i]===verb?'selected':''}>${esc(verb)}</option>`).join('')}</select>`;
+    render(`<h3>${esc(labels.verbs)}</h3><div class="sp-grades" role="group" aria-label="Conjugation mode">${button('verbMode','One verb, all tenses','single',`aria-pressed="${!multiple}"`)}${button('verbMode','Up to 3 verbs, one tense','multiple',`aria-pressed="${multiple}"`)}</div>${Array.from({length:multiple ? 3 : 1},(_,i)=>picker(i)).join('')}${multiple ? `<label for="spTense">Tense</label><select id="spTense">${Object.entries(tenses).map(([key,label])=>`<option value="${key}" ${verbPractice.tense===key?'selected':''}>${esc(label)}</option>`).join('')}</select>${button('tense','Practice selected verbs')}` : Object.entries(tenses).map(([key,label])=>button('tense',label,key)).join('')}${button('home','Back to Spanish menu')}`);
+    updateVerbPractice();
+  }
+  function updateVerbPractice() {
+    const picks = [...root.querySelectorAll('[data-verb-slot]')];
+    verbPractice.verbs = picks.map(select=>select.value);
+    if ($('spTense')) verbPractice.tense = $('spTense').value;
+    picks.forEach(select=>[...select.options].forEach(option=>{
+      option.disabled = Boolean(option.value && option.value !== select.value && verbPractice.verbs.includes(option.value));
+    }));
+    root.querySelectorAll('[data-action="tense"]').forEach(b=>{
+      const selected = verbPractice.verbs.filter(Boolean), tense = b.dataset.value || verbPractice.tense;
+      b.disabled = !selected.length || !selected.every(verb=>verbCards.some(card=>card.spanish===verb && card.tense===tense));
+    });
   }
   function selectVerbSet(tense) {
-    const available = cards().filter(card => card.kind === 'verbs' && card.tense === tense);
-    if (available.length < 3) throw new Error('At least three verbs are required for this tense.');
+    const selected = [...new Set(verbPractice.verbs.filter(Boolean))];
+    const chosen = selected.map(verb=>verbCards.find(card=>card.spanish===verb && card.tense===tense));
+    if (!chosen.length || chosen.some(card=>!card)) return;
+    if (verbPractice.mode === 'single') { selectCard(chosen[0]); return; }
     requestId++;
-    current = {kind:'verbSet', tense, cards:sample(available,3), review:false, revealed:false, graded:false};
+    current = {kind:'verbSet', tense, cards:chosen, review:false, revealed:false, graded:false};
     const verbs = current.cards.map((card,index) => `${index + 1}. ${card.english} · ${card.spanish}`).join('\n');
-    render(`<h3>${esc(labels.verbs)}</h3><div class="question" style="white-space:pre-line">${esc(tenses[tense] + '\n' + verbs + '\n\nConjugate each for yo, tú, él, nosotros, ellos.')}</div>${button('reveal','Show')}<div id="spAnswer" class="hidden" aria-live="polite"></div><div id="spGrades" class="sp-grades hidden">${button('right','Right','','class="sp-right"')}${button('wrong','Wrong','','class="sp-wrong"')}</div>${button('cardBack','Back to tenses')}`);
+    render(`<h3>${esc(labels.verbs)}</h3><div class="question" style="white-space:pre-line">${esc(tenses[tense] + '\n' + verbs + '\n\nConjugate each for yo, tú, él, nosotros, ellos.')}</div>${button('reveal','Show')}<div id="spAnswer" class="hidden" aria-live="polite"></div><div id="spGrades" class="sp-grades hidden">${button('right','Right','','class="sp-right"')}${button('wrong','Wrong','','class="sp-wrong"')}</div>${button('cardBack','Back to verb selection')}`);
   }
   function reveal() {
     if (!current || current.revealed) return;
@@ -191,13 +228,14 @@ const SpanishApp = (() => {
       if(!card) throw new Error('No eligible entries now. Choose an entry manually or use another mode.');
       selectCard(card,value==='reverse');
     }
-    else if(action==='tense') selectVerbSet(value);
+    else if(action==='verbMode') {verbPractice.mode = value; verbMenu();}
+    else if(action==='tense') selectVerbSet(value || verbPractice.tense);
     else if(action==='reveal') reveal();
     else if(action==='right'||action==='wrong') grade(action==='right');
     else if(action==='cardBack') {
       const previous=current;
-      if(previous?.graded&&dueCards().length) review();
-      else if(previous?.kind==='verbSet'||(previous?.kind==='verbs'&&!previous.review)) verbMenu();
+      if(previous?.kind==='verbSet'||(previous?.kind==='verbs'&&!previous.review)) {window.speechSynthesis?.cancel(); verbMenu();}
+      else if(previous?.graded&&dueCards().length) review();
       else if(previous?.review) home();
       else mode(previous?.reverse?'reverse':previous?.kind||view);
     }

@@ -1,5 +1,20 @@
 {
   "version": 1,
+  "extraVerbs": [
+    {"spanish":"tener","english":"have","present":["tengo","tienes","tiene","tenemos","tienen"],"preterit":["tuve","tuviste","tuvo","tuvimos","tuvieron"],"imperfect":"tenía","future":"tendr","imperative":["ten","tenga","tengamos","tengan"],"participle":"tenido","gerund":"teniendo"},
+    {"spanish":"hacer","english":"do / make","present":["hago","haces","hace","hacemos","hacen"],"preterit":["hice","hiciste","hizo","hicimos","hicieron"],"imperfect":"hacía","future":"har","imperative":["haz","haga","hagamos","hagan"],"participle":"hecho","gerund":"haciendo"},
+    {"spanish":"querer","english":"want","present":["quiero","quieres","quiere","queremos","quieren"],"preterit":["quise","quisiste","quiso","quisimos","quisieron"],"imperfect":"quería","future":"querr","imperative":["quiere","quiera","queramos","quieran"],"participle":"querido","gerund":"queriendo"},
+    {"spanish":"poder","english":"can / be able to","present":["puedo","puedes","puede","podemos","pueden"],"preterit":["pude","pudiste","pudo","pudimos","pudieron"],"imperfect":"podía","future":"podr","imperative":["puede","pueda","podamos","puedan"],"participle":"podido","gerund":"pudiendo"},
+    {"spanish":"decir","english":"say / tell","present":["digo","dices","dice","decimos","dicen"],"preterit":["dije","dijiste","dijo","dijimos","dijeron"],"imperfect":"decía","future":"dir","imperative":["di","diga","digamos","digan"],"participle":"dicho","gerund":"diciendo"},
+    {"spanish":"saber","english":"know","present":["sé","sabes","sabe","sabemos","saben"],"preterit":["supe","supiste","supo","supimos","supieron"],"imperfect":"sabía","future":"sabr","imperative":["sabe","sepa","sepamos","sepan"],"participle":"sabido","gerund":"sabiendo"},
+    {"spanish":"ver","english":"see","present":["veo","ves","ve","vemos","ven"],"preterit":["vi","viste","vio","vimos","vieron"],"imperfect":"veía","imperative":["ve","vea","veamos","vean"],"participle":"visto","gerund":"viendo"},
+    {"spanish":"venir","english":"come","present":["vengo","vienes","viene","venimos","vienen"],"preterit":["vine","viniste","vino","vinimos","vinieron"],"imperfect":"venía","future":"vendr","imperative":["ven","venga","vengamos","vengan"],"participle":"venido","gerund":"viniendo"},
+    {"spanish":"salir","english":"leave / go out","present":["salgo","sales","sale","salimos","salen"],"preterit":["salí","saliste","salió","salimos","salieron"],"imperfect":"salía","future":"saldr","imperative":["sal","salga","salgamos","salgan"],"participle":"salido","gerund":"saliendo"},
+    {"spanish":"poner","english":"put","present":["pongo","pones","pone","ponemos","ponen"],"preterit":["puse","pusiste","puso","pusimos","pusieron"],"imperfect":"ponía","future":"pondr","imperative":["pon","ponga","pongamos","pongan"],"participle":"puesto","gerund":"poniendo"},
+    {"spanish":"llegar","english":"arrive","present":["llego","llegas","llega","llegamos","llegan"],"preterit":["llegué","llegaste","llegó","llegamos","llegaron"],"imperfect":"llegaba","imperative":["llega","llegue","lleguemos","lleguen"],"participle":"llegado","gerund":"llegando"},
+    {"spanish":"hablar","english":"speak","present":["hablo","hablas","habla","hablamos","hablan"],"preterit":["hablé","hablaste","habló","hablamos","hablaron"],"imperfect":"hablaba","imperative":["habla","hable","hablemos","hablen"],"participle":"hablado","gerund":"hablando"},
+    {"spanish":"aprender","english":"learn","present":["aprendo","aprendes","aprende","aprendemos","aprenden"],"preterit":["aprendí","aprendiste","aprendió","aprendimos","aprendieron"],"imperfect":"aprendía","imperative":["aprende","aprenda","aprendamos","aprendan"],"participle":"aprendido","gerund":"aprendiendo"}
+  ],
   "tabs": [
     {
       "key": "sentences",
