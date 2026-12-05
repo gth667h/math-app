@@ -24,9 +24,13 @@
     .btn-fun { background-color: #fbbc04; color: #222; border: none; }
     .btn-risk { background-color: #c43d4b; color: white; border: none; }
     .btn-trivia { background-color: #087f8c; color: white; border: none; }
+    .btn-stats { background-color: #315f46; color: white; border: none; }
     
     .question { font-size: 24px; text-align: center; margin: 24px 0; font-weight: bold; min-height: 60px; line-height: 1.4; }
     .answer { font-size: 28px; text-align: center; color: #d93025; margin: 16px 0; display: none; font-weight: bold; border-top: 1px solid #eee; padding-top: 10px; }
+    .answer.stats-answer { font-size: 17px; text-align: left; color: #333; font-weight: normal; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .answer-audio { display: flex; gap: 8px; }
+    .answer-audio button { font-size: 15px; padding: 10px; }
     .timer { text-align: center; font-size: 18px; color: #666; font-weight: bold; }
     .loading { font-style: italic; color: #888; text-align: center; display: none; margin-top: 10px; }
     .scorecard-wrap { overflow-x: auto; margin-top: 12px; }
@@ -59,6 +63,7 @@
     <button class="btn-risk" onclick="startSheetMode('risk')">Risk</button>
     <button class="btn-custom" onclick="startSheetMode('custom')">Custom Math</button>
     <button class="btn-trivia" onclick="startSheetMode('trivia')">Trivia</button>
+    <button class="btn-stats" onclick="startSheetMode('stats')">Stats Questions</button>
     <button class="btn-custom" onclick="SpanishApp.open()">🇪🇸 Spanish</button>
     <button class="btn-fun" onclick="startMode('fun')">Fun</button>
     <button class="btn-rules" onclick="showRules()">📖 Rules</button>
@@ -80,6 +85,10 @@
     <div class="question" id="question"></div>
     <div class="answer" id="answer"></div>
     <button onclick="showAnswer()" style="background-color: #4285f4; color: white; border: none;">Show Answer</button>
+    <div id="answerAudio" class="answer-audio hidden">
+      <button onclick="replayAnswer()">Replay Answer</button>
+      <button id="stopAnswer" onclick="stopSpeech()" disabled>Stop</button>
+    </div>
     <button onclick="nextQuestion()">Next Question</button>
     <button onclick="backToMenu()" style="background-color: #eee;">Back to Menu</button>
   </div>
@@ -87,6 +96,7 @@
 
 <script>
   let currentMode = null, countdown = null, timeLeft = 0, sheetQuestions = [], isSheetMode = false;
+  let speechRun = 0;
 
   const modes = {
     m12: { minA: 2, maxA: 12, minB: 2, maxB: 12, op: '×', time: 8 },
@@ -101,6 +111,7 @@
     custom: { gid: '0', label: 'Custom Math' },
     risk: { gid: '1461466739', label: 'Risk' },
     trivia: { gid: '2088230511', label: 'Trivia' },
+    stats: { gid: '139385144', label: 'Stats Questions' },
     rules: { gid: '1089592861', label: 'Rules' }
   };
 
@@ -168,8 +179,9 @@
     loading.style.display = 'block';
     try {
       sheetQuestions = await fetchSheetItems(tabKey);
+      if (tabKey === 'stats') sheetQuestions = sheetQuestions.filter(item => item.a);
       if (sheetQuestions.length > 0) {
-        isSheetMode = true; currentMode = null;
+        isSheetMode = true; currentMode = tabKey;
         document.getElementById('menu').classList.add('hidden');
         document.getElementById('questionArea').classList.remove('hidden');
         nextQuestion();
@@ -289,6 +301,8 @@
   function nextQuestion() {
     clearInterval(countdown);
     document.getElementById('answer').style.display = 'none';
+    document.getElementById('answer').classList.toggle('stats-answer', currentMode === 'stats');
+    document.getElementById('answerAudio').classList.add('hidden');
     let q, a, time = 15;
 
     if (currentMode === 'portfolio') {
@@ -311,7 +325,7 @@
     document.getElementById('question').innerHTML = q;
     document.getElementById('answer').textContent = a;
     startTimer(time);
-    speak(stripHtml(q));
+    speak([currentMode === 'stats' ? document.getElementById('question').innerText : stripHtml(q)]);
   }
 
   function startTimer(s) {
@@ -322,11 +336,48 @@
     }, 1000);
   }
 
-  function showAnswer() { document.getElementById('answer').style.display = 'block'; }
-  function backToMenu() { clearInterval(countdown); document.getElementById('questionArea').classList.add('hidden'); document.getElementById('menu').classList.remove('hidden'); }
+  function showAnswer() {
+    const answer = document.getElementById('answer');
+    const alreadyShown = answer.style.display === 'block';
+    answer.style.display = 'block';
+    if (currentMode === 'stats' && !alreadyShown && window.speechSynthesis && window.SpeechSynthesisUtterance) {
+      document.getElementById('answerAudio').classList.remove('hidden');
+      replayAnswer();
+    }
+  }
+  function backToMenu() { stopSpeech(); clearInterval(countdown); document.getElementById('questionArea').classList.add('hidden'); document.getElementById('menu').classList.remove('hidden'); }
   function escapeHtml(text) { const div = document.createElement('div'); div.textContent = text ?? ''; return div.innerHTML; }
   function stripHtml(html) { const div = document.createElement('div'); div.innerHTML = html; return div.textContent || div.innerText || ''; }
-  function speak(t) { const u = new SpeechSynthesisUtterance(t); u.rate = 0.9; speechSynthesis.cancel(); speechSynthesis.speak(u); }
+  function replayAnswer() {
+    const answer = document.getElementById('answer').textContent;
+    speak(answer.split(/(?<=[.!?])\s+|\n+/).flatMap(sentence =>
+      sentence.trim().match(/.{1,180}(?=\s|$)|.{1,180}/gu) || []
+    ).map(chunk => chunk.trim()).filter(Boolean), true);
+  }
+
+  function stopSpeech() {
+    speechRun++;
+    window.speechSynthesis?.cancel();
+    document.getElementById('stopAnswer').disabled = true;
+  }
+
+  function speak(chunks, isAnswer = false) {
+    stopSpeech();
+    if (!chunks.length || !window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
+    const run = speechRun;
+    const stop = document.getElementById('stopAnswer');
+    stop.disabled = !isAnswer;
+    function play(index) {
+      if (run !== speechRun) return;
+      if (index === chunks.length) { stop.disabled = true; return; }
+      const utterance = new SpeechSynthesisUtterance(chunks[index]);
+      utterance.rate = 0.9;
+      utterance.onend = () => play(index + 1);
+      utterance.onerror = () => { if (run === speechRun) stop.disabled = true; };
+      speechSynthesis.speak(utterance);
+    }
+    play(0);
+  }
 </script>
 <script src="spanish.js"></script>
 </body>
