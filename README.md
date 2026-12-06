@@ -20,6 +20,8 @@ Select or type an English entry, translate/reveal it, then self-grade. New text 
 
 New entries and review history persist in local storage on the current browser/device, not in Google Sheets. Download/restore JSON backups to transfer them. Restore merges entries and rebases question-count deadlines; incoming records take precedence for matching keys. The static GitHub Pages app has no authenticated Sheets write endpoint, so automatic writes back to the workbook are not implemented.
 
+Use **Add a verb** to enter a Spanish infinitive, English meaning, and the conjugation forms for one tense. Repeat for additional tenses; saving the same custom verb and tense updates the entry. Custom verbs show up in both pickers and are included in Spanish backups. Only saved tenses can be practiced.
+
 Imperatives are affirmative commands: no `yo` form, then `tú`, formal `usted`, `nosotros`, and `ustedes`. The perfect is present perfect and the progressive is present progressive. `Friendly` is retained in the requested pronoun list with an adjective note. `Both` uses the conjunction construction `tanto … como …`, with a note about `ambos/ambas`.
 
 ## Validation

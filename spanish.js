@@ -34,9 +34,17 @@ const SpanishApp = (() => {
   const $ = id => document.getElementById(id);
   const esc = text => String(text ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const button = (action, label, value = '', extra = '') => `<button type="button" data-action="${action}" data-value="${esc(value)}" ${extra}>${esc(label)}</button>`;
+  const verbName = text => text.trim().normalize('NFC').toLocaleLowerCase('es');
+  const infinitive = /^(?:ir|[\p{L}]+(?:ar|er|ir|ír))(?:se)?$/u;
+  const nonempty = text => typeof text === 'string' && Boolean(text.trim());
+  const subjectLabel = (tense,i) => tense === 'imperative' && i===2 ? 'usted' : tense === 'imperative' && i===4 ? 'ustedes' : subjects[i];
   function validState(value) {
     if (!value || value.version !== 1 || !Number.isSafeInteger(value.attempts) || value.attempts < 0 || !Array.isArray(value.additions) || !value.reviews || typeof value.reviews !== 'object' || Array.isArray(value.reviews)) return false;
-    if (!value.additions.every(x => ['sentences','nouns','adjectives','pronouns','conjunctions','adverbs'].includes(x.kind) && typeof x.english === 'string' && typeof x.spanish === 'string' && x.english.trim() && x.spanish.trim())) return false;
+    if (!value.additions.every(x => {
+      if (!x || !nonempty(x.english) || !nonempty(x.spanish)) return false;
+      if (x.kind === 'verbs') return x.spanish === verbName(x.spanish) && infinitive.test(x.spanish) && Object.hasOwn(tenses,x.tense) && Array.isArray(x.forms) && x.forms.length === 5 && x.forms.every(nonempty) && (x.tense !== 'imperative' || x.forms[0] === '—');
+      return ['sentences','nouns','adjectives','pronouns','conjunctions','adverbs'].includes(x.kind);
+    })) return false;
     return Object.values(value.reviews).every(r => r && typeof r.right === 'boolean' && Number.isFinite(r.right ? r.dueAt : r.dueAttempt));
   }
   try { const stored = localStorage.getItem(storageKey); if (stored) {const parsed = JSON.parse(stored); if (validState(parsed)) state = parsed; else warning = 'Saved Spanish data could not be read. Restore a backup before grading.';} }
@@ -74,8 +82,16 @@ const SpanishApp = (() => {
     }
     return [...byVerbTense.values()];
   }
-  const cards = () => ['sentences','nouns','adjectives','pronouns','conjunctions','adverbs'].flatMap(items).concat(verbCards);
-  const idOf = card => SpanishCore.key(card.kind, card.english, card.tense);
+  const customVerbCards = () => state.additions.filter(card=>card.kind==='verbs');
+  const allVerbCards = () => {
+    const custom = customVerbCards();
+    return verbCards.filter(card=>!custom.some(entry=>entry.spanish===card.spanish && entry.tense===card.tense)).concat(custom);
+  };
+  const cards = () => ['sentences','nouns','adjectives','pronouns','conjunctions','adverbs'].flatMap(items).concat(allVerbCards());
+  const idOf = card => card.kind==='verbs' && customVerbCards().includes(card)
+    ? SpanishCore.key('customVerb',card.spanish,card.tense)
+    : SpanishCore.key(card.kind,card.english,card.tense);
+  const additionId = card => card.kind==='verbs' ? SpanishCore.key('customVerb',card.spanish,card.tense) : idOf(card);
   const dueCards = () => cards().filter(c => SpanishCore.isDue(state.reviews[idOf(c)], state));
   const choose = list => list[Math.floor(Math.random() * list.length)];
   function render(body) {
@@ -94,6 +110,7 @@ const SpanishApp = (() => {
       root.addEventListener('click', event => {const target = event.target.closest('button[data-action]'); if (target && !target.disabled) act(target.dataset.action, target.dataset.value).catch(error => {if ($('spStatus')) $('spStatus').textContent = error.message;});});
       root.addEventListener('change', event => {
         if(event.target.id === 'spImport') restore(event.target.files[0]);
+        if(event.target.id === 'spNewTense') updateVerbForm();
         if(event.target.matches('[data-verb-slot], #spTense')) updateVerbPractice();
       });
     }
@@ -126,18 +143,54 @@ const SpanishApp = (() => {
     render(`<h3>${esc(labels[kind])}</h3><label for="spSelect">Choose an entry</label><select id="spSelect">${list.map((c,i)=>`<option value="${i}">${esc(kind === 'reverse' ? c.spanish : c.english)}</option>`).join('')}</select>${button('select','Practice selected',kind)}${button('random','Random eligible entry',kind)}${kind !== 'reverse' ? `<label for="spNew">Or type a new English ${kind === 'sentences' ? 'sentence' : 'word'}</label><textarea id="spNew" rows="2" maxlength="450"></textarea><p class="sp-small">Translate sends only this text to MyMemory. Saved entries use their existing translation.</p>${button('translateNew','Translate & save to my list',source)}` : ''}${button('home','Back to Spanish menu')}`);
   }
   function selectCard(card, reverse = false, review = false) {
-    requestId++; current = {...card,reverse,review,revealed:false,graded:false};
+    requestId++; current = {...card,id:idOf(card),reverse,review,revealed:false,graded:false};
     const question = card.kind === 'verbs' ? `${card.english} · ${card.spanish}\n${tenses[card.tense]}\nConjugate for yo, tú, él, nosotros, ellos.` : reverse ? card.spanish : card.english;
     render(`<h3>${review ? 'Scheduled review' : esc(labels[reverse ? 'reverse' : card.kind])}</h3><div class="question" style="white-space:pre-line" ${reverse ? 'lang="es"' : ''}>${esc(question)}</div>${button('reveal', card.kind === 'verbs' ? 'Show' : 'Translate')}<div id="spAnswer" class="hidden" aria-live="polite"></div><div id="spGrades" class="sp-grades hidden">${button('right','Right','','class="sp-right"')}${button('wrong','Wrong','','class="sp-wrong"')}</div>${button('cardBack',card.kind === 'verbs' && !review ? 'Back to tenses' : 'Back')}`);
   }
   function verbMenu() {
     requestId++; view = 'verbs'; current = null;
-    const options = [...new Set(verbCards.map(card=>card.spanish))];
+    const options = [...new Set(allVerbCards().map(card=>card.spanish))];
     const verbs = [...preferredVerbs.filter(verb=>options.includes(verb)), ...options.filter(verb=>!preferredVerbs.includes(verb)).sort()];
     const multiple = verbPractice.mode === 'multiple';
     const picker = i => `<label for="spVerb${i}">${multiple ? 'Verb '+(i+1)+(i ? ' (optional)' : '') : 'Verb'}</label><select id="spVerb${i}" data-verb-slot><option value="">${i ? 'None' : 'Choose a verb'}</option>${verbs.map(verb=>`<option value="${esc(verb)}" ${verbPractice.verbs[i]===verb?'selected':''}>${esc(verb)}</option>`).join('')}</select>`;
     render(`<h3>${esc(labels.verbs)}</h3><div class="sp-grades" role="group" aria-label="Conjugation mode">${button('verbMode','One verb, all tenses','single',`aria-pressed="${!multiple}"`)}${button('verbMode','Up to 3 verbs, one tense','multiple',`aria-pressed="${multiple}"`)}</div>${Array.from({length:multiple ? 3 : 1},(_,i)=>picker(i)).join('')}${multiple ? `<label for="spTense">Tense</label><select id="spTense">${Object.entries(tenses).map(([key,label])=>`<option value="${key}" ${verbPractice.tense===key?'selected':''}>${esc(label)}</option>`).join('')}</select>${button('tense','Practice selected verbs')}` : Object.entries(tenses).map(([key,label])=>button('tense',label,key)).join('')}${button('home','Back to Spanish menu')}`);
     updateVerbPractice();
+    $('spStatus').insertAdjacentHTML('afterend',button('addVerb','Add a verb'));
+  }
+  function verbForm() {
+    requestId++; current = null;
+    render(`<h3>Add a verb</h3>
+      <label for="spNewVerb">Spanish infinitive</label><input id="spNewVerb" maxlength="60" lang="es">
+      <label for="spVerbMeaning">English meaning</label><input id="spVerbMeaning" maxlength="100">
+      <label for="spNewTense">Tense</label><select id="spNewTense">${Object.entries(tenses).map(([key,label])=>`<option value="${key}" ${verbPractice.tense===key?'selected':''}>${esc(label)}</option>`).join('')}</select>
+      ${subjects.map((_,i)=>`<label for="spForm${i}"></label><input id="spForm${i}" maxlength="100" lang="es">`).join('')}
+      ${button('saveVerb','Save verb')}${button('verbPicker','Back to verb selection')}`);
+    updateVerbForm();
+    $('spNewVerb').focus();
+  }
+  function updateVerbForm() {
+    const tense = $('spNewTense').value;
+    subjects.forEach((_,i)=>{
+      const input = $('spForm'+i), unavailable = tense==='imperative' && i===0;
+      input.labels[0].textContent = subjectLabel(tense,i);
+      input.hidden = input.labels[0].hidden = unavailable;
+    });
+  }
+  function saveVerb() {
+    const spanish = verbName($('spNewVerb').value), english = $('spVerbMeaning').value.trim(), tense = $('spNewTense').value;
+    if (!infinitive.test(spanish)) throw new Error('Enter a Spanish infinitive, such as comer.');
+    if (!english) throw new Error('Enter the English meaning.');
+    if (verbCards.some(card=>card.spanish===spanish && card.tense===tense)) throw new Error('That tense is already available for this verb.');
+    const forms = subjects.map((_,i)=>tense==='imperative' && i===0 ? '—' : $('spForm'+i).value.trim());
+    if (!forms.every(Boolean)) throw new Error('Enter all the forms shown for this tense.');
+    const entry = {kind:'verbs',english,spanish,tense,forms};
+    state.additions = state.additions.filter(card=>additionId(card)!==additionId(entry));
+    state.additions.push(entry);
+    save();
+    verbPractice.verbs = [spanish,...verbPractice.verbs.slice(1).map(verb=>verb===spanish?'':verb)];
+    verbPractice.tense = tense;
+    verbMenu();
+    $('spStatus').textContent = 'Added '+spanish+' · '+tenses[tense]+'.';
   }
   function updateVerbPractice() {
     const picks = [...root.querySelectorAll('[data-verb-slot]')];
@@ -146,14 +199,16 @@ const SpanishApp = (() => {
     picks.forEach(select=>[...select.options].forEach(option=>{
       option.disabled = Boolean(option.value && option.value !== select.value && verbPractice.verbs.includes(option.value));
     }));
+    const available = allVerbCards();
     root.querySelectorAll('[data-action="tense"]').forEach(b=>{
       const selected = verbPractice.verbs.filter(Boolean), tense = b.dataset.value || verbPractice.tense;
-      b.disabled = !selected.length || !selected.every(verb=>verbCards.some(card=>card.spanish===verb && card.tense===tense));
+      b.disabled = !selected.length || !selected.every(verb=>available.some(card=>card.spanish===verb && card.tense===tense));
     });
   }
   function selectVerbSet(tense) {
     const selected = [...new Set(verbPractice.verbs.filter(Boolean))];
-    const chosen = selected.map(verb=>verbCards.find(card=>card.spanish===verb && card.tense===tense));
+    const available = allVerbCards();
+    const chosen = selected.map(verb=>available.find(card=>card.spanish===verb && card.tense===tense));
     if (!chosen.length || chosen.some(card=>!card)) return;
     if (verbPractice.mode === 'single') { selectCard(chosen[0]); return; }
     requestId++;
@@ -173,7 +228,7 @@ const SpanishApp = (() => {
   }
   function grade(right) {
     if (!current?.revealed || current.graded) return;
-    const ids = current.kind === 'verbSet' ? current.cards.map(idOf) : [idOf(current)];
+    const ids = current.kind === 'verbSet' ? current.cards.map(idOf) : [current.id];
     SpanishCore.gradeMany(state,ids,right); current.graded = true; save();
     $('spGrades').querySelectorAll('button').forEach(b=>b.disabled=true);
     $('spStatus').textContent = right ? 'Saved. Monthly review due '+new Date(state.reviews[ids[0]].dueAt).toLocaleDateString()+'.' : current.kind === 'verbSet' ? 'Saved. These verbs will return after five more graded Spanish questions.' : 'Saved. This will return after five more graded Spanish questions.';
@@ -208,7 +263,7 @@ const SpanishApp = (() => {
     if(!file) return;
     try {
       const incoming=JSON.parse(await file.text()); if(!validState(incoming)) throw new Error();
-      const added=new Map(state.additions.map(c=>[idOf(c),c])); for(const c of incoming.additions) added.set(idOf(c),c);
+      const added=new Map(state.additions.map(c=>[additionId(c),c])); for(const c of incoming.additions) added.set(additionId(c),c);
       const attempts=Math.max(state.attempts,incoming.attempts), reviews={...state.reviews};
       // Rebase attempt-relative due dates when merging counters from different devices.
       for(const [id,r] of Object.entries(reviews)) if(!r.right) reviews[id]={...r,dueAttempt:attempts+Math.max(0,r.dueAttempt-state.attempts)};
@@ -229,6 +284,9 @@ const SpanishApp = (() => {
       selectCard(card,value==='reverse');
     }
     else if(action==='verbMode') {verbPractice.mode = value; verbMenu();}
+    else if(action==='addVerb') verbForm();
+    else if(action==='saveVerb') saveVerb();
+    else if(action==='verbPicker') verbMenu();
     else if(action==='tense') selectVerbSet(value || verbPractice.tense);
     else if(action==='reveal') reveal();
     else if(action==='right'||action==='wrong') grade(action==='right');
