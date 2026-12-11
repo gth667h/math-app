@@ -45,6 +45,9 @@
     .rules-list h3 { color: #007bff; margin-top: 15px; border-bottom: 2px solid #f0f0f0; }
     .rules-list ul { padding-left: 20px; }
     .rule-answer { white-space: pre-line; margin-bottom: 18px; }
+    #flaggedAnswers { overflow-wrap: anywhere; }
+    #flaggedSummary { cursor: pointer; }
+    #answerFlag[aria-pressed="true"] { background: #fff2cb; }
     
     .hidden { display: none !important; }
   </style>
@@ -84,6 +87,7 @@
 
   <div id="questionArea" class="card hidden">
     <div class="timer" id="timer">Time: --</div>
+    <div id="sheetProgress" class="timer hidden"></div>
     <div class="question" id="question"></div>
     <div class="answer" id="answer"></div>
     <button onclick="showAnswer()" style="background-color: #4285f4; color: white; border: none;">Show Answer</button>
@@ -91,14 +95,25 @@
       <button onclick="replayAnswer()">Replay Answer</button>
       <button id="stopAnswer" onclick="stopSpeech()" disabled>Stop</button>
     </div>
-    <button onclick="nextQuestion()">Next Question</button>
+    <button id="answerFlag" class="hidden" aria-pressed="false" onclick="toggleAnswerFlag()">Flag Answer</button>
+    <button id="nextQuestionButton" onclick="nextQuestion()">Next Question</button>
+    <details id="flaggedAnswers" class="hidden">
+      <summary id="flaggedSummary">Flagged answers</summary>
+      <ul id="flaggedList"></ul>
+    </details>
+    <p id="sheetStorageWarning" class="hidden" role="status">Progress and flags cannot be saved after closing this page.</p>
     <button onclick="backToMenu()" style="background-color: #eee;">Back to Menu</button>
   </div>
 </div>
 
 <script>
   let currentMode = null, countdown = null, timeLeft = 0, sheetQuestions = [], isSheetMode = false;
+  let sheetIndex = 0, sheetStorageAvailable = true;
   let speechRun = 0;
+  const sheetStateKey = 'math-app.sheet-progress.v1';
+  let sheetState = {};
+  try { sheetState = JSON.parse(localStorage.getItem(sheetStateKey)) || {}; }
+  catch { sheetStorageAvailable = false; }
 
   const modes = {
     m12: { minA: 2, maxA: 12, minB: 2, maxB: 12, op: '×', time: 8 },
@@ -148,6 +163,52 @@
       .filter(item => item.q && item.q.toLowerCase() !== 'question');
   }
 
+  function identifySheetQuestions(items) {
+    const counts = new Map();
+    return items.map(item => {
+      const count = (counts.get(item.q) || 0) + 1;
+      counts.set(item.q, count);
+      return {...item, id: JSON.stringify([item.q, count])};
+    });
+  }
+
+  function tabProgress() {
+    if (!sheetState || typeof sheetState !== 'object' || Array.isArray(sheetState)) sheetState = {};
+    const saved = sheetState[currentMode];
+    if (!Number.isSafeInteger(saved?.index) || saved.index < 0 || !Array.isArray(saved.flags)) {
+      sheetState[currentMode] = {index: 0, flags: []};
+    }
+    return sheetState[currentMode];
+  }
+
+  function saveSheetProgress() {
+    try { localStorage.setItem(sheetStateKey, JSON.stringify(sheetState)); sheetStorageAvailable = true; }
+    catch { sheetStorageAvailable = false; }
+    document.getElementById('sheetStorageWarning').classList.toggle('hidden', sheetStorageAvailable);
+  }
+
+  function renderAnswerFlags() {
+    const flags = tabProgress().flags;
+    const flagged = flags.some(item => item.id === sheetQuestions[sheetIndex].id);
+    const button = document.getElementById('answerFlag');
+    button.textContent = flagged ? 'Unflag Answer' : 'Flag Answer';
+    button.setAttribute('aria-pressed', flagged);
+    document.getElementById('flaggedSummary').textContent = `Flagged answers (${flags.length})`;
+    const list = document.getElementById('flaggedList');
+    list.innerHTML = flags.map(item =>
+      `<li><strong>${escapeHtml(item.q)}</strong><div class="rule-answer">${escapeHtml(item.a)}</div></li>`
+    ).join('');
+  }
+
+  function toggleAnswerFlag() {
+    if (!isSheetMode || document.getElementById('answer').style.display !== 'block') return;
+    const item = sheetQuestions[sheetIndex], progress = tabProgress();
+    if (progress.flags.some(flag => flag.id === item.id)) progress.flags = progress.flags.filter(flag => flag.id !== item.id);
+    else progress.flags.push(item);
+    saveSheetProgress();
+    renderAnswerFlags();
+  }
+
   async function fetchSheetItems(tabKey) {
     const tab = sheetTabs[tabKey];
     const response = await fetch(`${publishedSheetBase}?gid=${tab.gid}&single=true&output=csv`);
@@ -180,14 +241,19 @@
     loading.textContent = `Fetching ${sheetTabs[tabKey].label} questions...`;
     loading.style.display = 'block';
     try {
-      sheetQuestions = await fetchSheetItems(tabKey);
-      if (tabKey === 'stats') sheetQuestions = sheetQuestions.filter(item => item.a);
-      if (sheetQuestions.length > 0) {
+      const items = await fetchSheetItems(tabKey);
+      const questions = identifySheetQuestions(tabKey === 'stats' ? items.filter(item => item.a) : items);
+      if (questions.length > 0 && !document.getElementById('menu').classList.contains('hidden')) {
         isSheetMode = true; currentMode = tabKey;
+        sheetQuestions = questions;
+        const saved = tabProgress();
+        const previous = questions.findIndex(item => item.id === saved.id);
+        sheetIndex = previous >= 0 ? previous : Math.min(saved.index, questions.length - 1);
+        document.getElementById('flaggedAnswers').open = false;
         document.getElementById('menu').classList.add('hidden');
         document.getElementById('questionArea').classList.remove('hidden');
-        nextQuestion();
-      } else { alert(`No questions found in ${sheetTabs[tabKey].label}.`); }
+        showQuestion();
+      } else if (!questions.length) { alert(`No questions found in ${sheetTabs[tabKey].label}.`); }
     } catch (error) {
       alert(`Error accessing the ${sheetTabs[tabKey].label} sheet.`);
     } finally {
@@ -301,10 +367,21 @@
   }
 
   function nextQuestion() {
+    if (isSheetMode) sheetIndex = (sheetIndex + 1) % sheetQuestions.length;
+    showQuestion();
+  }
+
+  function showQuestion() {
     clearInterval(countdown);
     document.getElementById('answer').style.display = 'none';
     document.getElementById('answer').classList.toggle('stats-answer', currentMode === 'stats');
     document.getElementById('answerAudio').classList.add('hidden');
+    document.getElementById('answerFlag').classList.add('hidden');
+    document.getElementById('sheetProgress').classList.toggle('hidden', !isSheetMode);
+    document.getElementById('flaggedAnswers').classList.toggle('hidden', !isSheetMode);
+    document.getElementById('sheetStorageWarning').classList.add('hidden');
+    document.getElementById('nextQuestionButton').textContent =
+      isSheetMode && sheetIndex === sheetQuestions.length - 1 ? 'Restart from First Question' : 'Next Question';
     let q, a, time = 15;
 
     if (currentMode === 'portfolio') {
@@ -312,8 +389,12 @@
     } else if (currentMode === 'fun') {
       const p = generateFunQuestion(); q = p.q; a = p.a; time = 20;
     } else if (isSheetMode) {
-      const item = sheetQuestions[Math.floor(Math.random() * sheetQuestions.length)];
+      const item = sheetQuestions[sheetIndex];
       q = escapeHtml(item.q).replace(/\n/g, '<br>'); a = item.a;
+      Object.assign(tabProgress(), {index: sheetIndex, id: item.id});
+      document.getElementById('sheetProgress').textContent = `${sheetTabs[currentMode].label} · ${sheetIndex + 1} of ${sheetQuestions.length}`;
+      saveSheetProgress();
+      renderAnswerFlags();
     } else {
       const m = modes[currentMode];
       let v1 = Math.floor(Math.random() * (m.maxA - m.minA + 1)) + m.minA;
@@ -342,6 +423,7 @@
     const answer = document.getElementById('answer');
     const alreadyShown = answer.style.display === 'block';
     answer.style.display = 'block';
+    if (isSheetMode) document.getElementById('answerFlag').classList.remove('hidden');
     if (currentMode === 'stats' && !alreadyShown && window.speechSynthesis && window.SpeechSynthesisUtterance) {
       document.getElementById('answerAudio').classList.remove('hidden');
       replayAnswer();
