@@ -111,6 +111,8 @@
   let sheetIndex = 0, sheetStorageAvailable = true;
   let speechRun = 0;
   const sheetStateKey = 'math-app.sheet-progress.v1';
+  const trackedSheetTabs = new Set(['risk', 'custom', 'stats']);
+  const tracksSheetProgress = () => isSheetMode && trackedSheetTabs.has(currentMode);
   let sheetState = {};
   try { sheetState = JSON.parse(localStorage.getItem(sheetStateKey)) || {}; }
   catch { sheetStorageAvailable = false; }
@@ -201,7 +203,7 @@
   }
 
   function toggleAnswerFlag() {
-    if (!isSheetMode || document.getElementById('answer').style.display !== 'block') return;
+    if (!tracksSheetProgress() || document.getElementById('answer').style.display !== 'block') return;
     const item = sheetQuestions[sheetIndex], progress = tabProgress();
     if (progress.flags.some(flag => flag.id === item.id)) progress.flags = progress.flags.filter(flag => flag.id !== item.id);
     else progress.flags.push(item);
@@ -246,9 +248,11 @@
       if (questions.length > 0 && !document.getElementById('menu').classList.contains('hidden')) {
         isSheetMode = true; currentMode = tabKey;
         sheetQuestions = questions;
-        const saved = tabProgress();
-        const previous = questions.findIndex(item => item.id === saved.id);
-        sheetIndex = previous >= 0 ? previous : Math.min(saved.index, questions.length - 1);
+        if (tracksSheetProgress()) {
+          const saved = tabProgress();
+          const previous = questions.findIndex(item => item.id === saved.id);
+          sheetIndex = previous >= 0 ? previous : Math.min(saved.index, questions.length - 1);
+        }
         document.getElementById('flaggedAnswers').open = false;
         document.getElementById('menu').classList.add('hidden');
         document.getElementById('questionArea').classList.remove('hidden');
@@ -367,21 +371,22 @@
   }
 
   function nextQuestion() {
-    if (isSheetMode) sheetIndex = (sheetIndex + 1) % sheetQuestions.length;
+    if (tracksSheetProgress()) sheetIndex = (sheetIndex + 1) % sheetQuestions.length;
     showQuestion();
   }
 
   function showQuestion() {
+    const tracked = tracksSheetProgress();
     clearInterval(countdown);
     document.getElementById('answer').style.display = 'none';
     document.getElementById('answer').classList.toggle('stats-answer', currentMode === 'stats');
     document.getElementById('answerAudio').classList.add('hidden');
     document.getElementById('answerFlag').classList.add('hidden');
-    document.getElementById('sheetProgress').classList.toggle('hidden', !isSheetMode);
-    document.getElementById('flaggedAnswers').classList.toggle('hidden', !isSheetMode);
+    document.getElementById('sheetProgress').classList.toggle('hidden', !tracked);
+    document.getElementById('flaggedAnswers').classList.toggle('hidden', !tracked);
     document.getElementById('sheetStorageWarning').classList.add('hidden');
     document.getElementById('nextQuestionButton').textContent =
-      isSheetMode && sheetIndex === sheetQuestions.length - 1 ? 'Restart from First Question' : 'Next Question';
+      tracked && sheetIndex === sheetQuestions.length - 1 ? 'Restart from First Question' : 'Next Question';
     let q, a, time = 15;
 
     if (currentMode === 'portfolio') {
@@ -389,12 +394,14 @@
     } else if (currentMode === 'fun') {
       const p = generateFunQuestion(); q = p.q; a = p.a; time = 20;
     } else if (isSheetMode) {
-      const item = sheetQuestions[sheetIndex];
+      const item = sheetQuestions[tracked ? sheetIndex : Math.floor(Math.random() * sheetQuestions.length)];
       q = escapeHtml(item.q).replace(/\n/g, '<br>'); a = item.a;
-      Object.assign(tabProgress(), {index: sheetIndex, id: item.id});
-      document.getElementById('sheetProgress').textContent = `${sheetTabs[currentMode].label} · ${sheetIndex + 1} of ${sheetQuestions.length}`;
-      saveSheetProgress();
-      renderAnswerFlags();
+      if (tracked) {
+        Object.assign(tabProgress(), {index: sheetIndex, id: item.id});
+        document.getElementById('sheetProgress').textContent = `${sheetTabs[currentMode].label} · ${sheetIndex + 1} of ${sheetQuestions.length}`;
+        saveSheetProgress();
+        renderAnswerFlags();
+      }
     } else {
       const m = modes[currentMode];
       let v1 = Math.floor(Math.random() * (m.maxA - m.minA + 1)) + m.minA;
@@ -423,7 +430,7 @@
     const answer = document.getElementById('answer');
     const alreadyShown = answer.style.display === 'block';
     answer.style.display = 'block';
-    if (isSheetMode) document.getElementById('answerFlag').classList.remove('hidden');
+    if (tracksSheetProgress()) document.getElementById('answerFlag').classList.remove('hidden');
     if (currentMode === 'stats' && !alreadyShown && window.speechSynthesis && window.SpeechSynthesisUtterance) {
       document.getElementById('answerAudio').classList.remove('hidden');
       replayAnswer();
